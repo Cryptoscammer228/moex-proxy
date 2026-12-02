@@ -13,10 +13,10 @@ async def get_stock_price(ticker: str):
     
     url = f"https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/{ticker}.json?iss.meta=off&iss.only=marketdata&marketdata.columns=LAST,PREVPRICE"
     
-    async with httpx.AsyncClient() as client:
+    # ВНИМАНИЕ: verify=False теперь передается при создании клиента
+    async with httpx.AsyncClient(verify=False) as client:
         try:
-            # ВНИМАНИЕ: Добавлено verify=False, чтобы обойти ошибку SSL-сертификата
-            response = await client.get(url, timeout=10.0, verify=False)
+            response = await client.get(url, timeout=10.0)
             
             if response.status_code != 200:
                 raise HTTPException(status_code=response.status_code, detail=f"Ошибка MOEX API: HTTP {response.status_code}")
