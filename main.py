@@ -11,50 +11,50 @@ async def root():
 async def get_stock_price(ticker: str):
     ticker = ticker.upper()
     
-    # Запрашиваем дополнительные поля для резерва (MARKETPRICE, WAPRICE)
-    url = (
-        f"https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/"
-        f"securities/{ticker}.json?iss.meta=off&iss.only=marketdata"
-        f"&marketdata.columns=LAST,MARKETPRICE,WAPRICE,PREVPRICE"
-    )
-    
     async with httpx.AsyncClient(verify=False) as client:
+        # Запрос 1: Пытаемся получить данные из блока marketdata
+        url_market = (
+            f"https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/"
+            f"securities/{ticker}.json?iss.meta=off&iss.only=marketdata"
+            f"&marketdata.columns=LAST,MARKETPRICE,WAPRICE,PREVPRICE"
+        )
+        
         try:
-            response = await client.get(url, timeout=10.0)
+            res_market = await client.get(url_market, timeout=10.0)
+            res_market.raise_for_status()
+            data_market = res_market.json()
+            rows = data_market.get('marketdata', {}).get('data', [])
             
-            if response.status_code != 200:
-                raise HTTPException(
-                    status_code=response.status_code, 
-                    detail=f"Ошибка MOEX API: HTTP {response.status_code}"
-                )
+            if rows and len(rows[0]) >= 4:
+                last_price, market_price, wap_price, prev_price = rows[0]
+                price = last_price or market_price or wap_price or prev_price
+                if price is not None:
+                    return {"ticker": ticker, "price": price}
+        except Exception:
+            pass # Если первый запрос не удался, молча идем дальше
 
-            data = response.json()
-            rows = data.get('marketdata', {}).get('data', [])
+        # Запрос 2 (Резервный): Берем цену закрытия из блока securities
+        url_sec = (
+            f"https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/"
+            f"securities/{ticker}.json?iss.meta=off&iss.only=securities"
+            f"&securities.columns=PREVPRICE"
+        )
+        
+        try:
+            res_sec = await client.get(url_sec, timeout=10.0)
+            res_sec.raise_for_status()
+            data_sec = res_sec.json()
+            sec_rows = data_sec.get('securities', {}).get('data', [])
             
-            if not rows or len(rows[0]) < 4:
-                raise HTTPException(
-                    status_code=404, 
-                    detail=f"Инструмент {ticker} не найден или нет данных."
-                )
-            
-            # Извлекаем все доступные цены
-            last_price = rows[0][0]
-            market_price = rows[0][1]
-            wap_price = rows[0][2]
-            prev_price = rows[0][3]
-            
-            # Ищем первое непустое значение
-            price = last_price or market_price or wap_price or prev_price
-            
-            if price is None:
-                raise HTTPException(
-                    status_code=404, 
-                    detail=f"Все котировки для {ticker} пусты. Торги закрыты."
-                )
-
-            return {"ticker": ticker, "price": price}
-            
-        except httpx.RequestError as e:
-            raise HTTPException(status_code=500, detail=f"Ошибка сети: {str(e)}")
+            if sec_rows and len(sec_rows[0]) >= 1:
+                prev_price = sec_rows[0][0]
+                if prev_price is not None:
+                    return {"ticker": ticker, "price": prev_price}
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Внутренняя ошибка: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Ошибка резервного запроса: {str(e)}")
+
+        # Если оба запроса не дали результата
+        raise HTTPException(
+            status_code=404, 
+            detail=f"Не удалось получить цену для {ticker}. Возможно, тикер неверный или торги не идут."
+        )
